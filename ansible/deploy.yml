@@ -1,0 +1,125 @@
+---
+# Развёртывание стека devops-final на localhost.
+# Запуск:  ansible-playbook ansible/deploy.yml -K
+# Свой образ: ansible-playbook ansible/deploy.yml -K -e github_owner=<ваш-логин-в-нижнем-регистре>
+- name: Deploy devops-final stack
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    project_dir: /opt/devops-final
+    repo_root: "{{ playbook_dir }}/.."
+    github_owner: OWNER
+    app_image: "ghcr.io/{{ github_owner }}/devops-final:latest"
+    force_pull: false
+
+  tasks:
+    # ---------- Docker ----------
+    - name: Check whether Docker is installed
+      ansible.builtin.command: docker --version
+      register: docker_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install prerequisites for the Docker installer
+      ansible.builtin.apt:
+        name: [ca-certificates, curl]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when:
+        - docker_check.rc != 0
+        - ansible_os_family == 'Debian'
+
+    - name: Download Docker install script
+      ansible.builtin.get_url:
+        url: https://get.docker.com
+        dest: /tmp/get-docker.sh
+        mode: "0755"
+      when: docker_check.rc != 0
+
+    - name: Install Docker
+      ansible.builtin.command: sh /tmp/get-docker.sh
+      when: docker_check.rc != 0
+      changed_when: true
+
+    - name: Ensure Docker service is enabled and running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Check Docker Compose plugin
+      ansible.builtin.command: docker compose version
+      register: compose_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install Docker Compose plugin if missing
+      ansible.builtin.apt:
+        name: docker-compose-plugin
+        state: present
+      when:
+        - compose_check.rc != 0
+        - ansible_os_family == 'Debian'
+
+    # ---------- Файлы проекта ----------
+    - name: Create project directory
+      ansible.builtin.file:
+        path: "{{ project_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Copy docker-compose.yml and prometheus.yml
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/{{ item }}"
+        dest: "{{ project_dir }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - docker-compose.yml
+        - prometheus.yml
+
+    - name: Write .env with the application image name
+      ansible.builtin.copy:
+        content: "APP_IMAGE={{ app_image }}\n"
+        dest: "{{ project_dir }}/.env"
+        mode: "0644"
+
+    # ---------- Образ приложения ----------
+    - name: Check whether the app image exists locally
+      ansible.builtin.command: docker image inspect {{ app_image }}
+      register: image_check
+      changed_when: false
+      failed_when: false
+
+    - name: Get the app image (pull from ghcr.io, otherwise build locally)
+      when: image_check.rc != 0 or force_pull | bool
+      block:
+        - name: Pull image from ghcr.io
+          ansible.builtin.command: docker pull {{ app_image }}
+          changed_when: true
+      rescue:
+        - name: Pull failed - build image from the local repository
+          ansible.builtin.command: docker build -t {{ app_image }} {{ repo_root }}
+          changed_when: true
+
+    # ---------- Запуск стека ----------
+    - name: Start the stack (docker compose up -d)
+      ansible.builtin.command: docker compose up -d
+      args:
+        chdir: "{{ project_dir }}"
+      register: compose_up
+      # "Running" означает, что контейнер уже работал — изменений нет
+      changed_when: compose_up.stderr is regex('(Created|Started|Recreated|Creating|Starting|Recreate)')
+
+    - name: Wait for the application to answer on /health
+      ansible.builtin.uri:
+        url: http://localhost:3000/health
+        return_content: true
+      register: health
+      retries: 15
+      delay: 2
+      until: health.status == 200
+      changed_when: false

@@ -1,0 +1,25 @@
+{
+  "name": "devops-final",
+  "version": "1.0.0",
+  "description": "DevOps final project: Node.js app, Docker, CI/CD, monitoring, Ansible",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "lint": "eslint .",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "prom-client": "^15.1.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "eslint": "^9.17.0",
+    "globals": "^15.14.0",
+    "pg": "^8.13.1"
+  }
+}

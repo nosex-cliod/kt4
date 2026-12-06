@@ -1,0 +1,40 @@
+services:
+  app:
+    # Образ из ghcr.io (его публикует CI). Если его нет — собирается локально из Dockerfile.
+    # Замените OWNER на ваш GitHub-логин в нижнем регистре или задайте APP_IMAGE.
+    image: ${APP_IMAGE:-ghcr.io/OWNER/devops-final:latest}
+    build: .
+    container_name: devops-final-app
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: devops-final-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: devops-final-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+  grafana_data:
